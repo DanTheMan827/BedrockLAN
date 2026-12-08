@@ -28,6 +28,8 @@ internal sealed class RelayThenTransferHandler : INetherNetSignalHandler, IDispo
 
     /// <param name="createRelay">Creates the relay bridge, given the callback to call when a join can't be relayed.</param>
     /// <param name="transfer">The WebRTC transfer handler to fall back to.</param>
+    /// <param name="name">The server's name, used in log messages.</param>
+    /// <param name="log">Where to log, or null for no logging.</param>
     public RelayThenTransferHandler(
         Func<Func<NetherNetClientMessage, ulong, Exception, bool>, HttpSignalingBridge> createRelay,
         INetherNetSignalHandler transfer,
