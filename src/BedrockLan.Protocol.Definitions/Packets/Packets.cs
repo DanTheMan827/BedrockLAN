@@ -7,7 +7,7 @@ using BedrockLan.Protocol.Definitions.Types;
 
 namespace BedrockLan.Protocol.Definitions.Packets;
 
-// The packets the transfer server sends, laid out as in Mojang's bedrock-protocol-docs (checked for 2168-2259) and,
+// The packets the transfer server sends, laid out as in Mojang's bedrock-protocol-docs (checked for 2168-2269) and,
 // for older protocols, CloudburstMC/Protocol. Property initializers are the values sent; [Variable] fields are filled
 // in by the session at send time.
 
@@ -161,7 +161,7 @@ public sealed class VoxelShapesPacket
 [Packet((int)PacketId.StartGamePacket)]
 [Doc("""
     A minimal StartGame: empty world, player floating at y=100 in adventure mode. Checked against Mojang's
-    docs for 2168-2259; the only wire change in that range is the migration version byte from 2216.
+    docs for 2168-2269; the only wire change in that range is the migration version byte from 2216.
     """)]
 public sealed class StartGamePacket
 {

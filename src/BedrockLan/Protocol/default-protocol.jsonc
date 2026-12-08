@@ -64,7 +64,7 @@
 //   { "any": [..] }, { "all": [..] }, { "not": {..} }.
 {
   "formatVersion": 1,
-  "configVersion": "2026-11-20.1",
+  "configVersion": "2026-12-08.1",
 
   // Types used by the packets, named and laid out as in Mojang's bedrock-protocol-docs.
   "types": {
@@ -92,6 +92,7 @@
       { "Bool": "hasScripts" },
       { "Bool": "isAddonPack" },
       { "Bool": "isRayTracingCapable" },
+      { "Bool": "isPremiumPack", "since": 2269 },
       { "String": "cdnUrl" },
     ],
     // A pack's content identity.
@@ -416,7 +417,7 @@
       ],
     },
     // A minimal StartGame: empty world, player floating at y=100 in adventure mode. Checked against Mojang's
-    // docs for 2168-2259; the only wire change in that range is the migration version byte from 2216.
+    // docs for 2168-2269; the only wire change in that range is the migration version byte from 2216.
     "StartGame": {
       "id": 11,
       "body": [

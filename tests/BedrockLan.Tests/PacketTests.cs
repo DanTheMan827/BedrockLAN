@@ -57,6 +57,7 @@ public class PacketTests
     [InlineData(766, "06" + "000000" + "{uuid}" + "00" + "0000")]           // + world template id/version
     [InlineData(818, "06" + "00000000" + "{uuid}" + "00" + "0000")]         // + vibrant visuals flag
     [InlineData(2168, "06" + "00000000" + "{uuid}" + "00" + "00")]          // pack count becomes a VarUInt32
+    [InlineData(2269, "06" + "00000000" + "{uuid}" + "00" + "00")]          // packs gain "Is Premium Pack"; none sent
     public void ResourcePacksInfo_MatchesLayoutPerProtocol(int protocol, string expected)
     {
         AssertBytes(expected.Replace("{uuid}", Uuid0), Build("ResourcePacksInfo", protocol));
@@ -187,7 +188,7 @@ public class PacketTests
         Assert.Equal(before.Length + 1, after.Length);
     }
 
-    // ---- Every documented protocol (2168-2259), read back with readers written from Mojang's docs ----
+    // ---- Every documented protocol (2168-2269), read back with readers written from Mojang's docs ----
 
     [Theory]
     [MemberData(nameof(BedrockDocs.Protocols), MemberType = typeof(BedrockDocs))]

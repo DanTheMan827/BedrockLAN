@@ -20,7 +20,7 @@ namespace BedrockLan.Tests;
 /// </remarks>
 internal static class BedrockDocs
 {
-    /// <summary>Every protocol published in the docs from 1.26.40 (2168) to 1.26.70-preview.26 (2259).</summary>
+    /// <summary>Every protocol published in the docs from 1.26.40 (2168) to 1.27.0-preview.20 (2269).</summary>
     public static readonly int[] DocumentedProtocols =
     {
         2168, // 1.26.40 - 1.26.44
@@ -40,14 +40,15 @@ internal static class BedrockDocs
         2238, // 1.26.70-preview.21
         2239, // 1.26.70-preview.22
         2250, // 1.26.70-preview.23
-        2259, // 1.26.70-preview.24 - preview.26
+        2259, // 1.26.70-preview.24 - 1.26.70
+        2269, // 1.27.0-preview.20
     };
 
     /// <summary>Newest documented protocol; anything newer is expected to be encoded exactly like it.</summary>
-    public const int NewestKnown = 2259;
+    public const int NewestKnown = 2269;
 
     /// <summary>Undocumented protocols newer than <see cref="NewestKnown"/>, standing in for future versions.</summary>
-    public static readonly int[] NewerProtocols = { 2260, 2300, 9999 };
+    public static readonly int[] NewerProtocols = { 2270, 2300, 9999 };
 
     public static TheoryData<int> Protocols()
     {
@@ -137,7 +138,8 @@ internal static class BedrockDocs
         return status;
     }
 
-    // ResourcePacksInfo (2168-2250): 4 bools, world template { UUID, version string }, packs array.
+    // ResourcePacksInfo (2168-2269): 4 bools, world template { UUID, version string }, packs array. From 2269 each
+    // pack entry gains "Is Premium Pack" (bool, before the CDN URL); none are sent, so the bytes don't change.
     public static void ReadResourcePacksInfo(byte[] packet, int protocol)
     {
         RequireDocumented(protocol);

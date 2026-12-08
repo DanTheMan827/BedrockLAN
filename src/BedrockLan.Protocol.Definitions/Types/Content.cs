@@ -4,7 +4,7 @@
 
 namespace BedrockLan.Protocol.Definitions.Types;
 
-// Resource packs, items and voxel shapes (Mojang's bedrock-protocol-docs; layouts as of 2168-2259).
+// Resource packs, items and voxel shapes (Mojang's bedrock-protocol-docs; layouts as of 2168-2269).
 
 [ProtocolType]
 [Doc("A pack's version.")]
@@ -62,6 +62,10 @@ public sealed class PackInfoData
     public bool IsRayTracingCapable { get; init; }
 
     [Field(8)]
+    [Since(2269)]
+    public bool IsPremiumPack { get; init; }
+
+    [Field(9)]
     public string CdnUrl { get; init; } = "";
 }
 
