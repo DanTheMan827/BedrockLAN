@@ -251,6 +251,20 @@ cut-off; that each packet matches readers written from Mojang's docs; and that t
 handshake for every documented protocol. NetherNet discovery is checked against byte-exact vectors from
 [df-mc/go-nethernet](https://github.com/df-mc/go-nethernet).
 
+**Protocol updates.** `tools/protocol-check/protocol_check.py` compares Mojang's
+[bedrock-protocol-docs](https://github.com/Mojang/bedrock-protocol-docs) with what the library implements: it lists
+every protocol published since `BedrockDocs.NewestKnown` (in the tests) and, step by step, every change to the
+packets BedrockLan sends or reads and the types they use (fields, order, wire types, enum values, packet ids).
+Python 3 and git, nothing else:
+
+```bash
+git clone --bare https://github.com/Mojang/bedrock-protocol-docs.git /tmp/bedrock-docs.git
+python3 tools/protocol-check/protocol_check.py --docs /tmp/bedrock-docs.git
+```
+
+It exits 0 when nothing is newer, 10 when newer protocols change nothing BedrockLan uses, and 20 when there are
+changes to port.
+
 **Workflows** (`.github/workflows`):
 - **Publish protocol config** — on pushes to `master` that touch the library (and on demand): builds, tests,
   checks the committed JSONC is current, and publishes `protocol-<format>.jsonc` to GitHub Pages.
@@ -301,6 +315,7 @@ src/BedrockLan.Protocol.Definitions/  C# source of the protocol config (shared s
 src/BedrockLanAdvertiser/             command-line advertiser + sample servers.json
 tests/BedrockLan.Tests/               xUnit tests
 tools/ProtocolGen/                    generates the protocol config from the definitions
+tools/protocol-check/                 compares Mojang's protocol docs with what the library implements
 licenses/                             licenses of the open-source projects used
 LICENSE                               Mozilla Public License 2.0
 ```
