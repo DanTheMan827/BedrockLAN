@@ -1,0 +1,107 @@
+# Checks Mojang's bedrock-protocol-docs every day for protocols newer than the one BedrockLan knows
+# (BedrockDocs.NewestKnown) and posts to Discord when one needs porting. The full report from
+# tools/protocol-check/protocol_check.py is in the run's summary.
+#
+# One-time setup: Settings > Secrets and variables > Actions > New repository secret DISCORD_WEBHOOK, holding the
+# Discord webhook URL (Server Settings > Integrations > Webhooks).
+#
+# A scheduled run notifies once per new protocol: the protocol it reported is remembered in the Actions cache.
+# GitHub evicts cache entries unused for 7 days, so a protocol still unported after that is reported again,
+# roughly weekly. A manual run always notifies.
+name: Protocol check
+
+on:
+  schedule:
+    - cron: "17 15 * * *" # daily, 15:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch Mojang's protocol docs
+        run: git clone --bare --quiet https://github.com/Mojang/bedrock-protocol-docs.git "$RUNNER_TEMP/bedrock-docs.git"
+
+      # Exit codes: 0 nothing newer, 10 newer protocols that change nothing BedrockLan uses (a version bump),
+      # 20 changes to port; anything else is an error and fails the run.
+      - name: Compare with BedrockLan
+        id: check
+        run: |
+          docs="$RUNNER_TEMP/bedrock-docs.git"
+          code=0
+          python3 tools/protocol-check/protocol_check.py --docs "$docs" > report.md || code=$?
+          if [ "$code" -ne 0 ] && [ "$code" -ne 10 ] && [ "$code" -ne 20 ]; then
+            echo "::error::protocol_check.py failed (exit $code)"
+            exit "$code"
+          fi
+          python3 tools/protocol-check/protocol_check.py --docs "$docs" --json > report.json || true
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "newest=$(python3 -c 'import json; print(json.load(open("report.json"))["newest"])')" >> "$GITHUB_OUTPUT"
+
+      - name: Already reported?
+        id: seen
+        if: steps.check.outputs.code != '0' && github.event_name == 'schedule'
+        uses: actions/cache/restore@v6
+        with:
+          path: .protocol-notified
+          key: protocol-notified-${{ steps.check.outputs.newest }}
+          lookup-only: true
+
+      - name: Notify Discord
+        id: notify
+        if: steps.check.outputs.code != '0' && steps.seen.outputs.cache-hit != 'true'
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          CODE: ${{ steps.check.outputs.code }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK" ]; then
+            echo "::error::The DISCORD_WEBHOOK secret isn't set."
+            exit 1
+          fi
+          python3 - > payload.json <<'EOF'
+          import json, os
+
+          report = json.load(open("report.json"))
+          port = os.environ["CODE"] == "20"
+          lines = []
+          for step in report["steps"]:
+              parts = [f"packet id of {p['packet']}: {p['from']} → {p['to']}" for p in step["packetIds"]]
+              parts += [f"gone: {f}" for f in step["missingRoots"]]
+              parts += [c["schema"].removesuffix(".json") for c in step["changed"]]
+              parts += [f"new: {a['schema'].removesuffix('.json')}" for a in step["added"]]
+              parts += [f"unused: {r.removesuffix('.json')}" for r in step["removed"]]
+              what = ", ".join(parts) if parts else "no change to anything BedrockLan uses"
+              lines.append(f"**{step['from']} → {step['to']}** ({step['fromTag']} → {step['toTag']}): {what}")
+          summary = ("Changes to port to the packets BedrockLan sends or reads."
+                     if port else "Nothing BedrockLan uses changed: only a version bump is needed.")
+          description = summary + "\n\n" + "\n".join(lines)
+          if len(description) > 3900:
+              description = description[:3900] + "\n…"
+          print(json.dumps({
+              "username": "BedrockLan",
+              "embeds": [{
+                  "title": f"Bedrock protocol {report['newest']} ({report['newestTag']})"
+                           + (" needs porting" if port else ": version bump"),
+                  "url": os.environ["RUN_URL"],
+                  "description": description + f"\n\n[Full report]({os.environ['RUN_URL']})",
+                  "color": 0xE67E22 if port else 0x3498DB,
+              }],
+          }))
+          EOF
+          curl --fail --silent --show-error -H "Content-Type: application/json" --data @payload.json "$DISCORD_WEBHOOK"
+          mkdir -p .protocol-notified
+          echo "${{ steps.check.outputs.newest }}" > .protocol-notified/protocol
+
+      - name: Remember the report
+        if: steps.notify.outcome == 'success' && github.event_name == 'schedule'
+        uses: actions/cache/save@v6
+        with:
+          path: .protocol-notified
+          key: protocol-notified-${{ steps.check.outputs.newest }}
