@@ -15,7 +15,10 @@ public sealed class RelayServerOptions
     /// <summary>Server type. Default <see cref="UpstreamKind.Auto"/>: detected by querying the host.</summary>
     public UpstreamKind Kind { get; init; } = UpstreamKind.Auto;
 
-    /// <summary>Overrides the forwarded server name / MOTD line 1.</summary>
+    /// <summary>
+    /// Title of the LAN list entry. Default: the upstream's level name / MOTD line 2 (its server name when that's
+    /// empty).
+    /// </summary>
     public string? DisplayName { get; init; }
 
     /// <summary>
@@ -24,7 +27,7 @@ public sealed class RelayServerOptions
     /// </summary>
     public string? NamePrefix { get; init; }
 
-    /// <summary>Overrides the forwarded level name / MOTD line 2.</summary>
+    /// <summary>Line shown under the title in the LAN list. Default: the upstream's server name / MOTD line 1.</summary>
     public string? LevelName { get; init; }
 
     /// <summary>Address put in Transfer packets (defaults to the queried host).</summary>

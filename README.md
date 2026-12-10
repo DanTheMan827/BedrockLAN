@@ -78,7 +78,7 @@ An entry is a `"host[:port]"` string (IPv6 as `"[fd00::5]:19132"`), or an object
 | Key | Meaning |
 |---|---|
 | `host` | Host name or IP, optionally with `:port`. |
-| `name`, `level` | Override the forwarded server name and level/sub-MOTD. |
+| `name`, `level` | Override the LAN list title (default: the server's level name / MOTD line 2) and the line under it (default: its server name / MOTD line 1). |
 | `type` | `raknet`, `nethernet` or `nethernet-lan` to skip detection. Default `auto`. |
 | `transferHost`, `transferPort` | Destination written into Transfer packets, if it differs from the query address. |
 | `advertiseRakNet`, `advertiseNetherNet` | `false` keeps this entry off one discovery path. |

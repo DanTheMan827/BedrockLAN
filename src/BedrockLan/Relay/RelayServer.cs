@@ -128,7 +128,10 @@ public sealed class RelayServer : IDisposable, IAsyncDisposable
 
     // ---- Live overrides -------------------------------------------------------------------------
 
-    /// <summary>Name shown in the LAN list instead of the upstream's. Null = forward the upstream's.</summary>
+    /// <summary>
+    /// Title of the LAN list entry, instead of the upstream's level name / MOTD line 2. Null = the upstream's (see
+    /// <see cref="Name"/>).
+    /// </summary>
     public string? DisplayName
     {
         get => Volatile.Read(ref _displayName);
@@ -145,7 +148,10 @@ public sealed class RelayServer : IDisposable, IAsyncDisposable
         set => Volatile.Write(ref _namePrefix, value);
     }
 
-    /// <summary>Level/sub-MOTD shown instead of the upstream's. Null = forward the upstream's.</summary>
+    /// <summary>
+    /// Line shown under the title in the LAN list, instead of the upstream's server name / MOTD line 1. Null = the
+    /// upstream's (see <see cref="Level"/>).
+    /// </summary>
     public string? LevelName
     {
         get => Volatile.Read(ref _levelName);
@@ -183,11 +189,17 @@ public sealed class RelayServer : IDisposable, IAsyncDisposable
     /// <summary>Latest successfully queried status (immutable snapshot; may be stale, see <see cref="LastUpdated"/>).</summary>
     public ServerStatus? Status => Volatile.Read(ref _status);
 
-    /// <summary>The name currently advertised: <see cref="DisplayName"/>, else the upstream's, else the address.</summary>
-    public string Name => DisplayName ?? NonEmpty(Status?.Name) ?? Address;
+    /// <summary>
+    /// The title currently advertised (the first line in the LAN list): <see cref="DisplayName"/>, else the
+    /// upstream's level name / MOTD line 2, else its server name / MOTD line 1, else the address.
+    /// </summary>
+    public string Name => DisplayName ?? DefaultTitle(Status, Address);
 
-    /// <summary>The level/sub-MOTD currently advertised.</summary>
-    public string Level => LevelName ?? Status?.Level ?? "";
+    /// <summary>
+    /// The line currently advertised under the title: <see cref="LevelName"/>, else the upstream's server name / MOTD
+    /// line 1 (empty when that is already the title).
+    /// </summary>
+    public string Level => LevelName ?? DefaultSubtitle(Status);
 
     public int Players => Status?.Players ?? 0;
 
@@ -439,8 +451,9 @@ public sealed class RelayServer : IDisposable, IAsyncDisposable
             };
         }
 
-        motd.Motd = NamePrefix + BedrockText.StripFormatting(DisplayName ?? motd.Motd);
-        motd.SubMotd = BedrockText.StripFormatting(LevelName ?? motd.SubMotd);
+        // The title (level name by default) goes in MOTD line 1 and the server name under it, in line 2.
+        motd.Motd = NamePrefix + BedrockText.StripFormatting(DisplayName ?? DefaultTitle(status, Address));
+        motd.SubMotd = BedrockText.StripFormatting(LevelName ?? DefaultSubtitle(status));
 
         motd.ServerGuid = guid;
         motd.PortV4 = localPort;
@@ -449,9 +462,9 @@ public sealed class RelayServer : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// The NetherNet LAN discovery application data for this server. The LAN list shows the level name as the
-    /// title and the server name underneath, so the server's name goes in the level-name field and its
-    /// second line (level/sub-MOTD) in the server-name field. <see cref="DisplayName"/> is always the title.
+    /// The NetherNet LAN discovery application data for this server. The LAN list shows the level-name field as the
+    /// title and the server-name field underneath: the title (<see cref="Name"/>) goes in the level-name field and
+    /// the line under it (<see cref="Level"/>) in the server-name field.
     /// </summary>
     internal byte[] BuildNetherNetServerData()
     {
@@ -463,8 +476,8 @@ public sealed class RelayServer : IDisposable, IAsyncDisposable
         {
             // A real LAN world already uses the fields the way the client expects; only apply overrides.
             var data = upstream.Clone();
-            data.LevelName = prefix + BedrockText.StripFormatting(displayName ?? data.LevelName);
-            data.ServerName = BedrockText.StripFormatting(levelName ?? data.ServerName);
+            data.LevelName = prefix + BedrockText.StripFormatting(displayName ?? DefaultTitle(status, Address));
+            data.ServerName = BedrockText.StripFormatting(levelName ?? DefaultSubtitle(status));
             return data.ToBytes();
         }
 
@@ -475,8 +488,8 @@ public sealed class RelayServer : IDisposable, IAsyncDisposable
 
         return new NetherNetServerData
         {
-            LevelName = prefix + BedrockText.StripFormatting(displayName ?? NonEmpty(status?.Name) ?? Address),
-            ServerName = BedrockText.StripFormatting(levelName ?? status?.Level ?? ""),
+            LevelName = prefix + BedrockText.StripFormatting(displayName ?? DefaultTitle(status, Address)),
+            ServerName = BedrockText.StripFormatting(levelName ?? DefaultSubtitle(status)),
             Protocol = status?.Protocol ?? 0,
             Version = status?.Version ?? "",
             PlayerCount = status?.Players ?? 0,
@@ -491,6 +504,14 @@ public sealed class RelayServer : IDisposable, IAsyncDisposable
     private static DateTime? TicksToTime(long ticks) => ticks == 0 ? null : new DateTime(ticks, DateTimeKind.Utc);
 
     private static string? NonEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    /// <summary>The upstream's title: its level name / MOTD line 2, else its server name / MOTD line 1, else the address.</summary>
+    private static string DefaultTitle(ServerStatus? status, string address) =>
+        NonEmpty(status?.Level) ?? NonEmpty(status?.Name) ?? address;
+
+    /// <summary>The upstream's line under the title: its server name / MOTD line 1, unless that is already the title.</summary>
+    private static string DefaultSubtitle(ServerStatus? status) =>
+        NonEmpty(status?.Level) is null ? "" : status?.Name ?? "";
 
     private sealed record UpstreamEndPoint(ulong NetworkId, IPEndPoint EndPoint);
 }
