@@ -4,7 +4,7 @@
 
 namespace BedrockLan.Protocol.Definitions.Types;
 
-// StartGame's nested types (Mojang's bedrock-protocol-docs, checked for protocols 2168-2269).
+// StartGame's nested types (Mojang's bedrock-protocol-docs, checked for protocols 2168-2272).
 
 [ProtocolType]
 [Doc("SpawnSettings: biome and dimension the player spawns in.")]

@@ -110,6 +110,12 @@ public sealed class ManagedChat
     [Field(0)]
     [Optional]
     public bool? Enabled { get; init; }
+
+    [Field(1)]
+    [Since(2272)]
+    [Optional]
+    [Doc("Whether the server offers cross-instance chat (ignored unless managed chat is enabled).")]
+    public bool? GlobalChatEnabled { get; init; }
 }
 
 [ProtocolType]

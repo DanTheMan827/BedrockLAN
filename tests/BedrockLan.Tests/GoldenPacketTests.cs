@@ -11,7 +11,7 @@ namespace BedrockLan.Tests;
 /// Known-good bytes for every packet the transfer server sends, checked against both serializers: the protocol
 /// config (ProtocolConfig.Default, what the server actually sends) and the C# definitions it is generated from
 /// (DefinitionSerializer). The expected bytes are fixed data: they're what the hand-written packet classes wrote
-/// before packets became data, which were checked against Mojang's bedrock-protocol-docs for 2168-2250 (plus the one 2259 change, NetworkSettings' SCTP recovery profile, from the docs; 2269 only adds a field to resource pack entries, which are never sent) and
+/// before packets became data, checked against Mojang's bedrock-protocol-docs through 2272 and
 /// against real clients. A change to the definitions that alters the wire format fails here.
 /// </summary>
 public class GoldenPacketTests
@@ -31,7 +31,7 @@ public class GoldenPacketTests
     private static readonly int[] Protocols =
     {
         554, 621, 622, 711, 712, 728, 729, 747, 748, 765, 766, 817, 818, 897, 898, 2167, 2168, 2191, 2192, 2215, 2216,
-        2234, 2235, 2238, 2239, 2249, 2250, 2251, 2258, 2259, 2260, 2268, 2269, 2270, 9999,
+        2234, 2235, 2238, 2239, 2249, 2250, 2251, 2258, 2259, 2260, 2268, 2269, 2270, 2271, 2272, 2273, 9999,
     };
 
     /// <summary>Packet name → (first protocol, bytes from then until the next entry), oldest first.</summary>
@@ -126,6 +126,9 @@ public class GoldenPacketTests
             "060000000000000000000000000000000000000000000000");
         Add("ResourcePacksInfo", 2168,
             "0600000000000000000000000000000000000000000000");
+        // No packs are sent: removing the per-pack premium flag leaves the known bytes unchanged.
+        Add("ResourcePacksInfo", 2272,
+            "0600000000000000000000000000000000000000000000");
         Add("ResourcePackStack", 554,
             "07000000012A000000000000");
         Add("ResourcePackStack", 898,
@@ -147,6 +150,8 @@ public class GoldenPacketTests
             + "0000000000010000000000000000114A6F696E696E67207365727665722E2E2E00000000000000000000000000002430"
             + "623164346332652D303030302D343030302D383030302D30313233343536373839616201012A0A000000000000000000"
             + "00000000000000000000000000000000000000000000000000");
+        // Server join info is absent in the default StartGame; the nested chat change adds no bytes here.
+        Add("StartGame", 2272, golden["StartGame"].Last().Item2);
         Add("ItemRegistry", 554,
             "A20100");
         Add("ChunkRadiusUpdated", 554,

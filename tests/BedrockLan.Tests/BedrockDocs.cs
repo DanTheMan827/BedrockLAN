@@ -20,7 +20,7 @@ namespace BedrockLan.Tests;
 /// </remarks>
 internal static class BedrockDocs
 {
-    /// <summary>Every protocol published in the docs from 1.26.40 (2168) to 1.27.0-preview.20 (2269).</summary>
+    /// <summary>Every protocol published in the docs from 1.26.40 (2168) to 1.27.0-preview.22 (2272).</summary>
     public static readonly int[] DocumentedProtocols =
     {
         2168, // 1.26.40 - 1.26.44
@@ -42,13 +42,14 @@ internal static class BedrockDocs
         2250, // 1.26.70-preview.23
         2259, // 1.26.70-preview.24 - 1.26.70
         2269, // 1.27.0-preview.20
+        2272, // 1.27.0-preview.22
     };
 
     /// <summary>Newest documented protocol; anything newer is expected to be encoded exactly like it.</summary>
-    public const int NewestKnown = 2269;
+    public const int NewestKnown = 2272;
 
     /// <summary>Undocumented protocols newer than <see cref="NewestKnown"/>, standing in for future versions.</summary>
-    public static readonly int[] NewerProtocols = { 2270, 2300, 9999 };
+    public static readonly int[] NewerProtocols = { 2273, 2300, 9999 };
 
     public static TheoryData<int> Protocols()
     {
@@ -138,9 +139,9 @@ internal static class BedrockDocs
         return status;
     }
 
-    // ResourcePacksInfo (2168-2269): 4 bools, world template { UUID, version string }, packs array. From 2269 each
-    // pack entry gains "Is Premium Pack" (bool, before the CDN URL); none are sent, so the bytes don't change.
-    public static void ReadResourcePacksInfo(byte[] packet, int protocol)
+    // ResourcePacksInfo (2168-2272): 4 bools, world template { UUID, version string }, packs array. The pack
+    // entry has "Is Premium Pack" before its CDN URL only from 2269 through 2271; normally no packs are sent.
+    public static void ReadResourcePacksInfo(byte[] packet, int protocol, string? expectedPackCdnUrl = null)
     {
         RequireDocumented(protocol);
         var r = Open(packet, PacketId.ResourcePacksInfoPacket);
@@ -150,7 +151,25 @@ internal static class BedrockDocs
         r.Bool(); // force disable vibrant visuals
         r.Skip(16); // world template UUID
         r.String(); // world template version
-        Assert.Equal(0u, r.VarUInt32()); // resource packs: none
+        Assert.Equal(expectedPackCdnUrl is null ? 0u : 1u, r.VarUInt32());
+        if (expectedPackCdnUrl is not null)
+        {
+            r.Skip(16); // pack UUID
+            r.String(); // pack version
+            r.UInt64LE(); // pack size
+            r.String(); // content key
+            r.String(); // subpack name
+            r.String(); // content identity
+            r.Bool(); // has scripts
+            r.Bool(); // is addon pack
+            r.Bool(); // is ray tracing capable
+            if (protocol is >= 2269 and < 2272)
+            {
+                Assert.True(r.Bool()); // fixture's premium flag, before CDN URL
+            }
+
+            Assert.Equal(expectedPackCdnUrl, r.String());
+        }
         Done(r);
     }
 
@@ -245,8 +264,8 @@ internal static class BedrockDocs
         Done(r);
     }
 
-    /// <summary>StartGame, field by field per the docs (2168-2250; level settings gained a field in 2216).</summary>
-    public static string ReadStartGame(byte[] packet, int protocol)
+    /// <summary>StartGame, field by field per the docs (2168-2272; includes the nested managed-chat layout at 2272).</summary>
+    public static string ReadStartGame(byte[] packet, int protocol, bool expectManagedChat = false)
     {
         RequireDocumented(protocol);
         var r = Open(packet, PacketId.StartGamePacket);
@@ -332,7 +351,21 @@ internal static class BedrockDocs
         r.Bool();                     // 20 client side generation
         r.Bool();                     // 21 block network ids are hashes
         r.Bool();                     // 22 network permissions: server auth sound
-        Assert.False(r.Bool());       // 23 [OPT] server configuration join info: absent
+        Assert.Equal(expectManagedChat, r.Bool()); // 23 [OPT] server configuration join info
+        if (expectManagedChat)
+        {
+            Assert.False(r.Bool()); // gathering absent
+            Assert.False(r.Bool()); // client store entry point absent
+            Assert.False(r.Bool()); // presence absent
+            Assert.True(r.Bool()); // managed chat present
+            Assert.True(r.Bool()); // enabled flag present
+            Assert.True(r.Bool()); // enabled
+            if (protocol >= 2272)
+            {
+                Assert.True(r.Bool()); // global chat flag present
+                Assert.False(r.Bool()); // global chat disabled
+            }
+        }
         r.String();                   // 24 telemetry: server id
         r.String();                   //    scenario id
         r.String();                   //    world id

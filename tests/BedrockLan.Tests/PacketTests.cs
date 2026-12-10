@@ -6,6 +6,9 @@ using BedrockLan.Bedrock.Packets;
 using BedrockLan.Internal;
 using System.Text;
 using Xunit;
+using Definitions = BedrockLan.Protocol.Definitions;
+using PacketDefinitions = BedrockLan.Protocol.Definitions.Packets;
+using ProtocolTypes = BedrockLan.Protocol.Definitions.Types;
 
 namespace BedrockLan.Tests;
 
@@ -26,6 +29,8 @@ public class PacketTests
     [Theory]
     [InlineData(2258, false)]
     [InlineData(2259, true)] // + SCTP recovery profile
+    [InlineData(2271, true)]
+    [InlineData(2272, true)] // ZLib remains selected
     public void NetworkSettings_EncodesThresholdAndFlate(int protocol, bool hasRecoveryProfile)
     {
         var r = new ByteReader(Build("NetworkSettings", protocol));
@@ -58,6 +63,8 @@ public class PacketTests
     [InlineData(818, "06" + "00000000" + "{uuid}" + "00" + "0000")]         // + vibrant visuals flag
     [InlineData(2168, "06" + "00000000" + "{uuid}" + "00" + "00")]          // pack count becomes a VarUInt32
     [InlineData(2269, "06" + "00000000" + "{uuid}" + "00" + "00")]          // packs gain "Is Premium Pack"; none sent
+    [InlineData(2271, "06" + "00000000" + "{uuid}" + "00" + "00")]
+    [InlineData(2272, "06" + "00000000" + "{uuid}" + "00" + "00")]          // premium flag removed; none sent
     public void ResourcePacksInfo_MatchesLayoutPerProtocol(int protocol, string expected)
     {
         AssertBytes(expected.Replace("{uuid}", Uuid0), Build("ResourcePacksInfo", protocol));
@@ -188,7 +195,40 @@ public class PacketTests
         Assert.Equal(before.Length + 1, after.Length);
     }
 
-    // ---- Every documented protocol (2168-2269), read back with readers written from Mojang's docs ----
+    [Theory]
+    [InlineData(2271)]
+    [InlineData(2272)]
+    public void NonEmptyResourcePack_MatchesDocsAroundPremiumFlagRemoval(int protocol)
+    {
+        const string cdnUrl = "https://example.org/pack";
+        var packet = new PacketDefinitions.ResourcePacksInfoPacket
+        {
+            ResourcePacks = { new ProtocolTypes.PackInfoData { IsPremiumPack = true, CdnUrl = cdnUrl } },
+        };
+        var bytes = Definitions.DefinitionSerializer.Serialize(packet, protocol, new Dictionary<string, object?>());
+
+        BedrockDocs.ReadResourcePacksInfo(bytes, protocol, cdnUrl);
+    }
+
+    [Theory]
+    [InlineData(2271)]
+    [InlineData(2272)]
+    public void PopulatedManagedChat_MatchesDocsAroundGlobalChatFlagAddition(int protocol)
+    {
+        var packet = new PacketDefinitions.StartGamePacket
+        {
+            ServerConfigurationJoinInfo = new ProtocolTypes.ServerConfig
+            {
+                ManagedChat = new ProtocolTypes.ManagedChat { Enabled = true, GlobalChatEnabled = false },
+            },
+        };
+        var variables = new Dictionary<string, object?> { ["uuid.random"] = "0b1d4c2e-0000-4000-8000-0123456789ab" };
+        var bytes = Definitions.DefinitionSerializer.Serialize(packet, protocol, variables);
+
+        BedrockDocs.ReadStartGame(bytes, protocol, expectManagedChat: true);
+    }
+
+    // ---- Every documented protocol (2168-2272), read back with readers written from Mojang's docs ----
 
     [Theory]
     [MemberData(nameof(BedrockDocs.Protocols), MemberType = typeof(BedrockDocs))]
