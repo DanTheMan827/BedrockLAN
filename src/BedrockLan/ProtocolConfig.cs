@@ -62,6 +62,36 @@ public sealed class ProtocolConfig
     /// <summary>The config's own version label ("configVersion"), for display and logs.</summary>
     public string ConfigVersion { get; }
 
+    /// <summary>
+    /// True if this config is older than the built-in <see cref="Default"/>: a downloaded update older than the
+    /// library it runs in (an app update shipped a newer config before it was published) shouldn't replace it.
+    /// </summary>
+    public bool IsOlderThanDefault => CompareVersions(ConfigVersion, Default.ConfigVersion) < 0;
+
+    /// <summary>
+    /// Compares two config versions: negative if <paramref name="a"/> is older than <paramref name="b"/>, zero if
+    /// they're the same, positive if newer. Versions are "yyyy-MM-dd.N" (the date, then a counter for that day, so
+    /// "2026-12-13.10" is newer than "2026-12-13.9"); labels in any other form compare as text.
+    /// </summary>
+    public static int CompareVersions(string a, string b)
+    {
+        static (string Date, int Counter)? Split(string version)
+        {
+            var dot = version.LastIndexOf('.');
+            return dot > 0 && int.TryParse(version.AsSpan(dot + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var counter)
+                ? (version[..dot], counter)
+                : null;
+        }
+
+        if (Split(a) is { } x && Split(b) is { } y)
+        {
+            var byDate = string.CompareOrdinal(x.Date, y.Date);
+            return byDate != 0 ? Math.Sign(byDate) : x.Counter.CompareTo(y.Counter);
+        }
+
+        return Math.Sign(string.CompareOrdinal(a, b));
+    }
+
     /// <summary>The text this config was parsed from (to cache it as is).</summary>
     public string Text { get; }
 

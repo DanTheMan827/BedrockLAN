@@ -174,6 +174,9 @@ public sealed class NetherNetLanDiscovery : IAsyncDisposable
                 HandleWrapped(packet, remote);
                 break;
 
+            case DiscoveryPacketType.Acknowledgement:
+                break; // our messages go out as type 2, which isn't acknowledged
+
             case DiscoveryPacketType.Response:
                 break; // another LAN host answering a client: not for us
 
@@ -205,8 +208,8 @@ public sealed class NetherNetLanDiscovery : IAsyncDisposable
     }
 
     /// <summary>
-    /// 1.26.70+ clients wrap their signaling in type-3 packets and retransmit each one for about 3 seconds (until it's
-    /// acknowledged, in a format that isn't known yet, so it never is). Unwrap and deliver each message once.
+    /// 1.26.70+ clients wrap their signaling in type-3 packets and retransmit each one until it's acknowledged (giving
+    /// up, and dropping the connection, after about 3 seconds). Acknowledge every copy and deliver each message once.
     /// </summary>
     private void HandleWrapped(DiscoveryPacket packet, IPEndPoint remote)
     {
@@ -221,12 +224,19 @@ public sealed class NetherNetLanDiscovery : IAsyncDisposable
             return;
         }
 
+        var ours = _advertisements.ContainsKey(message.RecipientId) || _relays.ContainsKey(message.RecipientId);
+        if (ours)
+        {
+            // Every copy: a retransmission means the client missed the previous acknowledgement.
+            UdpSockets.TrySend(_socket, DiscoveryPacketCodec.EncodeAcknowledgement(message.RecipientId, packet.SenderId, message.SessionId, message.Sequence), remote, _log);
+        }
+
         if (!_seenWrapped.TryAdd((packet.SenderId, message.SessionId, message.Sequence), DateTime.UtcNow))
         {
             return; // a retransmission
         }
 
-        _log.Debug($"NetherNet discovery: wrapped message {message.Sequence} from {packet.SenderId}@{remote}: {Summarize(message.Data)} ({message.Data.Length} chars, {message.Layout}).");
+        _log.Debug($"NetherNet discovery: wrapped message {message.Sequence} from {packet.SenderId}@{remote}: {Summarize(message.Data)} ({message.Data.Length} chars, {message.Layout}){(ours ? "; acknowledged" : "")}.");
 
         if (_seenWrapped.Count > 512)
         {

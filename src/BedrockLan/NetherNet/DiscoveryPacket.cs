@@ -16,10 +16,17 @@ public enum DiscoveryPacketType : ushort
 
     /// <summary>
     /// A signaling message wrapped with a recipient, session id and sequence number, sent by 1.26.70+ clients
-    /// instead of <see cref="Message"/> (and retransmitted until acknowledged). Not yet documented: see
+    /// instead of <see cref="Message"/> and retransmitted until <see cref="Acknowledgement"/>d. See
     /// <see cref="DiscoveryPacketCodec.TryDecodeWrapped"/>.
     /// </summary>
     Wrapped = 3,
+
+    /// <summary>
+    /// Acknowledges a <see cref="Wrapped"/> packet: the wrapped packet's sender id, its session id and its sequence
+    /// number (3 x uint64 LE), from the acknowledging side's id, with the reserved header field 1. Seen in captures
+    /// of 1.26.70 clients and dedicated servers, sent within milliseconds of each wrapped packet.
+    /// </summary>
+    Acknowledgement = 4,
 }
 
 /// <summary>A decoded NetherNet LAN discovery packet (UDP 7551).</summary>
@@ -53,13 +60,13 @@ public static class DiscoveryPacketCodec
         return SHA256.HashData(applicationId);
     }
 
-    public static byte[] Encode(DiscoveryPacketType type, ulong senderId, ReadOnlySpan<byte> body)
+    public static byte[] Encode(DiscoveryPacketType type, ulong senderId, ReadOnlySpan<byte> body, ulong reserved = 0)
     {
         var writer = new ByteWriter(20 + body.Length);
         writer.UInt16LE((ushort)(20 + body.Length));
         writer.UInt16LE((ushort)type);
         writer.UInt64LE(senderId);
-        writer.Bytes(stackalloc byte[8]);
+        writer.UInt64LE(reserved);
         writer.Bytes(body);
         var payload = writer.ToArray();
 
@@ -119,6 +126,16 @@ public static class DiscoveryPacketCodec
         }
     }
 
+    /// <summary>The acknowledgement for a wrapped packet that <paramref name="wrappedSenderId"/> sent to <paramref name="senderId"/>.</summary>
+    public static byte[] EncodeAcknowledgement(ulong senderId, ulong wrappedSenderId, ulong sessionId, ulong sequence)
+    {
+        var writer = new ByteWriter(24);
+        writer.UInt64LE(wrappedSenderId);
+        writer.UInt64LE(sessionId);
+        writer.UInt64LE(sequence);
+        return Encode(DiscoveryPacketType.Acknowledgement, senderId, writer.WrittenSpan, reserved: 1);
+    }
+
     public static byte[] EncodeRequest(ulong senderId) => Encode(DiscoveryPacketType.Request, senderId, ReadOnlySpan<byte>.Empty);
 
     public static byte[] EncodeResponse(ulong senderId, byte[] applicationData)
@@ -161,11 +178,11 @@ public static class DiscoveryPacketCodec
     }
 
     /// <summary>
-    /// Unwraps a type-3 packet. Observed layout (little-endian): recipient id (8), a session id that persists across
-    /// attempts (8), a sequence number (8), the embedded packet's length including its own 2-byte length field (2),
-    /// then the embedded signaling packet: id 2 (2), sender id (8), reserved (8), recipient id (8), text length (4),
-    /// text. A long message (a CONNECTREQUEST's SDP offer) doesn't fit: the bytes after the embedded packet carry the
-    /// rest, either as further length-prefixed embedded packets or as the text continuing, and both are joined on.
+    /// Unwraps a type-3 packet. Layout (little-endian, confirmed from captures): recipient id (8), the sender's
+    /// session id (8, constant for that sender), a sequence number (8, counting up per message), the embedded packet's
+    /// length including its own 2-byte length field (2), then the embedded signaling packet: id 2 (2), sender id (8),
+    /// reserved (8), recipient id (8), text length (4), text. Text longer than 1140 bytes (an SDP offer or answer)
+    /// continues straight after the embedded packet; further length-prefixed embedded packets are joined on too.
     /// </summary>
     public static bool TryDecodeWrapped(DiscoveryPacket packet, out WrappedMessage? message)
     {

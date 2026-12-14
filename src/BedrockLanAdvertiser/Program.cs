@@ -200,8 +200,15 @@ if (protocolSource is not null && ProtocolSource.IsUrl(protocolSource))
     try
     {
         var first = await ProtocolSource.CheckUrlAsync(protocolSource, null, CancellationToken.None);
-        options.Transfer.Protocol = first.Config!;
-        protocolCache = first.Cache;
+        if (first.Config!.IsOlderThanDefault)
+        {
+            Write(LanLogLevel.Info, $"Protocol config from {protocolSource} ({first.Config.ConfigVersion}) is older than the built-in {ProtocolConfig.Default.ConfigVersion}; using the built-in one.");
+        }
+        else
+        {
+            options.Transfer.Protocol = first.Config;
+            protocolCache = first.Cache;
+        }
     }
     catch (Exception ex) when (ProtocolSource.IsLoadFailure(ex))
     {
@@ -255,6 +262,13 @@ if (protocolSource is { } protocolUrl && ProtocolSource.IsUrl(protocolUrl) && co
                 // The cache info describes the downloaded copy, so it's only sent while that copy is in use.
                 var inUse = relay.Options.Transfer.Protocol;
                 var result = await ProtocolSource.CheckUrlAsync(protocolUrl, ReferenceEquals(inUse, ProtocolConfig.Default) ? null : protocolCache, shutdown.Token);
+                if (result.Outcome == ProtocolDownloadOutcome.Downloaded && result.Config!.IsOlderThanDefault)
+                {
+                    // Not used, so its cache info isn't kept (it only describes the copy in use).
+                    Write(LanLogLevel.Debug, $"Published protocol config {result.Config.ConfigVersion} is older than the built-in {ProtocolConfig.Default.ConfigVersion}; not used.");
+                    continue;
+                }
+
                 protocolCache = result.Cache;
                 if (result.Outcome == ProtocolDownloadOutcome.Downloaded && result.Config!.Text != inUse.Text)
                 {
