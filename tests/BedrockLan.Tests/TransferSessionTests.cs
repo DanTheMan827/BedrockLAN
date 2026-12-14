@@ -402,7 +402,8 @@ public class TransferSessionTests
 
         public void RequestChunkRadius(int radius) => SendCompressed(PacketId.RequestChunkRadiusPacket, w => { w.VarInt32(radius); w.Byte((byte)radius); });
 
-        public void Initialised() => SendCompressed(PacketId.SetLocalPlayerAsInitializedPacket, w => w.VarUInt32(1));
+        /// <summary>The client is in the world: its first PlayerAuthInput (the content doesn't matter to the session).</summary>
+        public void Initialised() => SendCompressed(PacketId.PlayerAuthInputPacket, w => w.Bytes(new byte[16]));
 
         /// <summary>Every packet the session sent, decoded from all batches.</summary>
         public List<byte[]> DecodedPackets() => Packets.SelectMany((wire, i) => TransferSessionTests.Decode(wire, i, _protocol)).ToList();

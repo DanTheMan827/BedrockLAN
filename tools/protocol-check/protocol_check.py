@@ -57,6 +57,15 @@ def roots(repo: Path) -> list[str]:
     return sorted(names)
 
 
+def id_only(repo: Path) -> set[str]:
+    """Packets the session only waits for, reading none of their fields: only their packet id matters."""
+    text = "".join(p.read_text(encoding="utf-8-sig") for p in (repo / DEFINITIONS).rglob("*.cs"))
+    stages = re.findall(r'new StageDefinition\("[^"]+", PacketId\.(\w+)\)\s*\{(.*?)\n        \}', text, re.S)
+    built = set(re.findall(r"\[Packet\(\(int\)PacketId\.(\w+)\)\]", text))
+    read = {name for name, body in stages if "Read =" in body}
+    return {name for name, _ in stages} - read - built
+
+
 def tags_by_protocol(docs: Path) -> dict[int, str]:
     """Protocol number -> the newest docs tag that documents it (tags are per game version)."""
     result: dict[int, str] = {}
@@ -74,13 +83,20 @@ def tags_by_protocol(docs: Path) -> dict[int, str]:
 class Snapshot:
     """The schemas reachable from the root packets at one docs tag, normalized for comparison."""
 
-    def __init__(self, docs: Path, tag: str, protocol: int, root_names: list[str]):
+    def __init__(self, docs: Path, tag: str, protocol: int, root_names: list[str], ids_only: set[str] = frozenset()):
         self.docs, self.tag, self.protocol = docs, tag, protocol
         self.files = set(git(docs, "ls-tree", "--name-only", f"{tag}:json").split())
         self.raw: dict[str, dict] = {}
+        self.ids: dict[str, int | None] = {}
         self.missing: list[str] = []
         for name in root_names:
-            self._walk(f"{name}.json", root=True)
+            if name in ids_only:
+                schema = self._load(f"{name}.json")
+                if schema is None:
+                    self.missing.append(f"{name}.json")
+                self.ids[f"{name}.json"] = (schema or {}).get("$metaProperties", {}).get("[cereal:packet]")
+            else:
+                self._walk(f"{name}.json", root=True)
 
     def _load(self, file: str) -> dict | None:
         if file not in self.files:
@@ -100,6 +116,8 @@ class Snapshot:
             self._walk(ref)
 
     def packet_id(self, file: str) -> int | None:
+        if file in self.ids:
+            return self.ids[file]
         meta = self.raw.get(file, {}).get("$metaProperties", {})
         return meta.get("[cereal:packet]")
 
@@ -206,6 +224,7 @@ def main() -> int:
 
     since = args.since or newest_known(args.repo)
     root_names = roots(args.repo)
+    waited_for = id_only(args.repo)
     tags = tags_by_protocol(args.docs)
     if since not in tags:
         print(f"protocol {since} has no tag in the docs; known: {sorted(tags)}", file=sys.stderr)
@@ -213,9 +232,9 @@ def main() -> int:
     newer = [p for p in sorted(tags) if p > since and (args.to is None or p <= args.to)]
 
     steps = []
-    previous = Snapshot(args.docs, tags[since], since, root_names)
+    previous = Snapshot(args.docs, tags[since], since, root_names, waited_for)
     for protocol in newer:
-        current = Snapshot(args.docs, tags[protocol], protocol, root_names)
+        current = Snapshot(args.docs, tags[protocol], protocol, root_names, waited_for)
         steps.append({"from": since if not steps else steps[-1]["to"], "to": protocol,
                       "fromTag": previous.tag, "toTag": current.tag, **compare(previous, current, root_names)})
         previous = current

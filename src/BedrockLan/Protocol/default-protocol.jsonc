@@ -64,7 +64,7 @@
 //   { "any": [..] }, { "all": [..] }, { "not": {..} }.
 {
   "formatVersion": 1,
-  "configVersion": "2026-12-10.1",
+  "configVersion": "2026-12-13.1",
 
   // Types used by the packets, named and laid out as in Mojang's bedrock-protocol-docs.
   "types": {
@@ -605,9 +605,9 @@
         ],
       },
 
-      // SetLocalPlayerAsInitialized: the client has spawned. Transfer anyway if it doesn't say so in time.
+      // PlayerAuthInput: the client is in the world. Transfer anyway if it doesn't get there in time.
       "awaitSpawned": {
-        "expect": { "packet": 113 },
+        "expect": { "packet": 144 },
         "steps": [
           { "log": "client spawned.", "transfer": true },
         ],

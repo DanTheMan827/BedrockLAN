@@ -37,6 +37,14 @@ public sealed class NetherNetLanDiscovery : IAsyncDisposable
     private readonly LanLogger? _log;
     private readonly ConcurrentDictionary<ulong, Advertisement> _advertisements = new();
     private readonly ConcurrentDictionary<ulong, Action<NetherNetRelayMessage>> _relays = new();
+
+    /// <summary>Clients whose discovery requests have been logged (once each, at debug level).</summary>
+    private readonly ConcurrentDictionary<ulong, byte> _loggedRequesters = new();
+
+    /// <summary>Wrapped messages already delivered, so retransmissions aren't handled twice.</summary>
+    private readonly ConcurrentDictionary<(ulong Sender, ulong Session, ulong Sequence), DateTime> _seenWrapped = new();
+
+    private int _wrappedDumps;
     private CancellationTokenSource? _cts;
     private Task? _task;
 
@@ -126,6 +134,7 @@ public sealed class NetherNetLanDiscovery : IAsyncDisposable
     {
         if (!DiscoveryPacketCodec.TryDecode(data, out var packet) || packet is null)
         {
+            _log.Debug($"NetherNet discovery: undecodable {data.Length}-byte packet from {remote}.");
             return;
         }
 
@@ -138,6 +147,11 @@ public sealed class NetherNetLanDiscovery : IAsyncDisposable
         switch (packet.Type)
         {
             case DiscoveryPacketType.Request:
+                if (_loggedRequesters.TryAdd(packet.SenderId, 0))
+                {
+                    _log.Debug($"NetherNet discovery: client {packet.SenderId}@{remote} is looking for LAN games; answering for {_advertisements.Count} server(s).");
+                }
+
                 foreach (var (id, advertisement) in _advertisements)
                 {
                     var serverData = advertisement.ServerData();
@@ -152,23 +166,81 @@ public sealed class NetherNetLanDiscovery : IAsyncDisposable
             case DiscoveryPacketType.Message:
             {
                 var (recipient, text) = DiscoveryPacketCodec.DecodeMessageBody(packet.Body);
-                if (_advertisements.TryGetValue(recipient, out var advertisement))
-                {
-                    if (text.Length > 0 && text != "Ping")
-                    {
-                        _log.Debug($"NetherNet [{advertisement.Name}] <- {packet.SenderId}@{remote}: {Summarize(text)}");
-                    }
-
-                    advertisement.Handler.OnClientMessage(new NetherNetClientMessage(this, recipient, packet.SenderId, remote, text));
-                }
-                else if (_relays.TryGetValue(recipient, out var relay))
-                {
-                    relay(new NetherNetRelayMessage(recipient, packet.SenderId, remote, text));
-                }
-
+                Deliver(recipient, packet.SenderId, remote, text);
                 break;
             }
+
+            case DiscoveryPacketType.Wrapped:
+                HandleWrapped(packet, remote);
+                break;
+
+            case DiscoveryPacketType.Response:
+                break; // another LAN host answering a client: not for us
+
+            default:
+                _log.Debug($"NetherNet discovery: packet type {(ushort)packet.Type} from {packet.SenderId}@{remote} ignored.");
+                break;
         }
+    }
+
+    private void Deliver(ulong recipient, ulong sender, IPEndPoint remote, string text)
+    {
+        if (_advertisements.TryGetValue(recipient, out var advertisement))
+        {
+            if (text.Length > 0 && text != "Ping")
+            {
+                _log.Debug($"NetherNet [{advertisement.Name}] <- {sender}@{remote}: {Summarize(text)}");
+            }
+
+            advertisement.Handler.OnClientMessage(new NetherNetClientMessage(this, recipient, sender, remote, text));
+        }
+        else if (_relays.TryGetValue(recipient, out var relay))
+        {
+            relay(new NetherNetRelayMessage(recipient, sender, remote, text));
+        }
+        else
+        {
+            _log.Debug($"NetherNet discovery: message from {sender}@{remote} for unknown id {recipient} ({Summarize(text)}); ignored.");
+        }
+    }
+
+    /// <summary>
+    /// 1.26.70+ clients wrap their signaling in type-3 packets and retransmit each one for about 3 seconds (until it's
+    /// acknowledged, in a format that isn't known yet, so it never is). Unwrap and deliver each message once.
+    /// </summary>
+    private void HandleWrapped(DiscoveryPacket packet, IPEndPoint remote)
+    {
+        if (!DiscoveryPacketCodec.TryDecodeWrapped(packet, out var message) || message is null)
+        {
+            // Unexpected layout: dump the first few so the format can be worked out from the log.
+            if (Interlocked.Increment(ref _wrappedDumps) <= 5)
+            {
+                _log.Debug($"NetherNet discovery: wrapped packet from {packet.SenderId}@{remote} not understood ({packet.Body.Length} bytes, reserved {packet.Reserved}): {DiscoveryPacketCodec.Hex(packet.Body, 120)}");
+            }
+
+            return;
+        }
+
+        if (!_seenWrapped.TryAdd((packet.SenderId, message.SessionId, message.Sequence), DateTime.UtcNow))
+        {
+            return; // a retransmission
+        }
+
+        _log.Debug($"NetherNet discovery: wrapped message {message.Sequence} from {packet.SenderId}@{remote}: {Summarize(message.Data)} ({message.Data.Length} chars, {message.Layout}).");
+
+        if (_seenWrapped.Count > 512)
+        {
+            var cutoff = DateTime.UtcNow.AddMinutes(-2);
+            foreach (var (key, seen) in _seenWrapped)
+            {
+                if (seen < cutoff)
+                {
+                    _seenWrapped.TryRemove(key, out _);
+                }
+            }
+        }
+
+        Deliver(message.RecipientId, packet.SenderId, remote, message.Data);
     }
 
     private static string Summarize(string text)

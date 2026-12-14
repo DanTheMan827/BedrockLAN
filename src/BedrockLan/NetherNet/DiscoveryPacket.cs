@@ -13,10 +13,26 @@ public enum DiscoveryPacketType : ushort
     Request = 0,
     Response = 1,
     Message = 2,
+
+    /// <summary>
+    /// A signaling message wrapped with a recipient, session id and sequence number, sent by 1.26.70+ clients
+    /// instead of <see cref="Message"/> (and retransmitted until acknowledged). Not yet documented: see
+    /// <see cref="DiscoveryPacketCodec.TryDecodeWrapped"/>.
+    /// </summary>
+    Wrapped = 3,
 }
 
 /// <summary>A decoded NetherNet LAN discovery packet (UDP 7551).</summary>
-public sealed record DiscoveryPacket(DiscoveryPacketType Type, ulong SenderId, byte[] Body);
+public sealed record DiscoveryPacket(DiscoveryPacketType Type, ulong SenderId, byte[] Body)
+{
+    /// <summary>The 8 header bytes after the sender id: zero in requests, responses and messages; 1 seen in wrapped packets.</summary>
+    public ulong Reserved { get; init; }
+}
+
+/// <summary>A signaling message carried in a wrapped (type 3) discovery packet.</summary>
+/// <param name="Layout">How the message was read: the embedded layout matched and what followed it (for diagnostics).</param>
+/// <param name="Tail">Hex of the start of the bytes after the first embedded packet, if any (for diagnostics).</param>
+public sealed record WrappedMessage(ulong RecipientId, ulong SessionId, ulong Sequence, string Data, string Layout, string Tail = "");
 
 /// <summary>
 /// NetherNet LAN discovery framing:
@@ -93,8 +109,8 @@ public static class DiscoveryPacketCodec
             reader.UInt16LE(); // length
             var type = (DiscoveryPacketType)reader.UInt16LE();
             var sender = reader.UInt64LE();
-            reader.Skip(8);
-            packet = new DiscoveryPacket(type, sender, reader.RemainingBytes());
+            var reserved = reader.UInt64LE();
+            packet = new DiscoveryPacket(type, sender, reader.RemainingBytes()) { Reserved = reserved };
             return true;
         }
         catch (PacketFormatException)
@@ -143,6 +159,146 @@ public static class DiscoveryPacketCodec
             throw new PacketFormatException($"Response data is not hex: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// Unwraps a type-3 packet. Observed layout (little-endian): recipient id (8), a session id that persists across
+    /// attempts (8), a sequence number (8), the embedded packet's length including its own 2-byte length field (2),
+    /// then the embedded signaling packet: id 2 (2), sender id (8), reserved (8), recipient id (8), text length (4),
+    /// text. A long message (a CONNECTREQUEST's SDP offer) doesn't fit: the bytes after the embedded packet carry the
+    /// rest, either as further length-prefixed embedded packets or as the text continuing, and both are joined on.
+    /// </summary>
+    public static bool TryDecodeWrapped(DiscoveryPacket packet, out WrappedMessage? message)
+    {
+        message = null;
+        var body = packet.Body;
+        if (packet.Type != DiscoveryPacketType.Wrapped || body.Length < 26)
+        {
+            return false;
+        }
+
+        try
+        {
+            var reader = new ByteReader(body);
+            var recipient = reader.UInt64LE();
+            var session = reader.UInt64LE();
+            var sequence = reader.UInt64LE();
+            var embeddedLength = reader.UInt16LE();
+            var fits = embeddedLength >= 2 && embeddedLength - 2 <= reader.Remaining;
+            var embedded = fits ? reader.Bytes(embeddedLength - 2) : body[24..]; // length doesn't fit: search the rest
+
+            if (!TryDecodeEmbedded(embedded, packet.SenderId, recipient, out var data, out var layout))
+            {
+                return false;
+            }
+
+            var tail = fits ? reader.RemainingBytes() : Array.Empty<byte>();
+            var tailHex = tail.Length > 0 ? Hex(tail, 48) : "";
+            var text = new StringBuilder(data);
+            var position = 0;
+            var chunks = 1;
+            while (position < tail.Length)
+            {
+                // Another length-prefixed embedded packet?
+                if (tail.Length - position >= 2)
+                {
+                    var length = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(tail.AsSpan(position, 2));
+                    if (length >= 2 && length <= tail.Length - position
+                        && TryDecodeEmbedded(tail[(position + 2)..(position + length)], packet.SenderId, recipient, out var more, out _))
+                    {
+                        text.Append(more);
+                        position += length;
+                        chunks++;
+                        continue;
+                    }
+                }
+
+                // Otherwise the text just continues.
+                text.Append(Encoding.UTF8.GetString(tail, position, tail.Length - position).TrimEnd('\0'));
+                layout += $" + {tail.Length - position} bytes of continued text";
+                position = tail.Length;
+            }
+
+            if (chunks > 1)
+            {
+                layout += $" + {chunks - 1} more embedded packet(s)";
+            }
+
+            message = new WrappedMessage(recipient, session, sequence, text.ToString(), layout, tailHex);
+            return true;
+        }
+        catch (PacketFormatException)
+        {
+            return false;
+        }
+    }
+
+    private static readonly string[] SignalNames = { "CONNECTREQUEST", "CONNECTRESPONSE", "CANDIDATEADD", "CONNECTERROR" };
+
+    private static bool TryDecodeEmbedded(byte[] embedded, ulong sender, ulong recipient, out string data, out string layout)
+    {
+        // Candidates: [id u16 = 2][sender u64][8 reserved][recipient u64][length u32][text],
+        //             [id u16 = 2][sender u64][recipient u64][length u32][text], or a bare message body.
+        foreach (var (name, header) in new[] { ("id+sender+reserved", 18), ("id+sender", 10), ("message body", 0) })
+        {
+            try
+            {
+                var r = new ByteReader(embedded);
+                if (header > 0)
+                {
+                    if (r.UInt16LE() != (ushort)DiscoveryPacketType.Message || r.UInt64LE() != sender)
+                    {
+                        continue;
+                    }
+
+                    r.Skip(header - 10);
+                }
+
+                if (r.UInt64LE() != recipient)
+                {
+                    continue;
+                }
+
+                var length = r.UInt32LE();
+                if (length > (uint)r.Remaining)
+                {
+                    continue;
+                }
+
+                data = Encoding.UTF8.GetString(r.Bytes((int)length));
+                layout = name;
+                return true;
+            }
+            catch (PacketFormatException)
+            {
+                // Too short for this candidate.
+            }
+        }
+
+        // Last resort: find the signal text, preceded by its uint32 length.
+        var ascii = Encoding.ASCII.GetString(embedded);
+        foreach (var signal in SignalNames)
+        {
+            var at = ascii.IndexOf(signal, StringComparison.Ordinal);
+            if (at >= 4)
+            {
+                var length = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(embedded.AsSpan(at - 4, 4));
+                if (length <= (uint)(embedded.Length - at))
+                {
+                    data = Encoding.UTF8.GetString(embedded, at, (int)length);
+                    layout = $"text search at {at}";
+                    return true;
+                }
+            }
+        }
+
+        data = "";
+        layout = "";
+        return false;
+    }
+
+    /// <summary>Hex of the first <paramref name="max"/> bytes, for diagnostics.</summary>
+    public static string Hex(ReadOnlySpan<byte> data, int max) =>
+        Convert.ToHexString(data[..Math.Min(data.Length, max)]).ToLowerInvariant() + (data.Length > max ? "…" : "");
 
     public static (ulong RecipientId, string Data) DecodeMessageBody(byte[] body)
     {

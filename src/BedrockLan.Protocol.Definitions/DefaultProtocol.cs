@@ -14,7 +14,7 @@ namespace BedrockLan.Protocol.Definitions;
 public static class DefaultProtocol
 {
     /// <summary>Bump when the packets or the session change, so clients can tell which copy they have.</summary>
-    public const string ConfigVersion = "2026-12-10.1";
+    public const string ConfigVersion = "2026-12-13.1";
 
     public static ProtocolDefinition Definition { get; } = new()
     {
@@ -115,9 +115,12 @@ public static class DefaultProtocol
             },
         });
 
-        session.Stages.Add(new StageDefinition("awaitSpawned", PacketId.SetLocalPlayerAsInitializedPacket)
+        // The first PlayerAuthInput (sent every tick once the player is in the world) counts as spawned, rather than
+        // SetLocalPlayerAsInitialized: 1.26.70 clients joining over LAN drop the connection about 3 seconds in (their
+        // wrapped discovery messages go unacknowledged), and SetLocalPlayerAsInitialized doesn't arrive before that.
+        session.Stages.Add(new StageDefinition("awaitSpawned", PacketId.PlayerAuthInputPacket)
         {
-            Doc = "SetLocalPlayerAsInitialized: the client has spawned. Transfer anyway if it doesn't say so in time.",
+            Doc = "PlayerAuthInput: the client is in the world. Transfer anyway if it doesn't get there in time.",
             Steps =
             {
                 new StepDefinition { Log = "client spawned.", Transfer = true },
