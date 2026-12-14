@@ -11,8 +11,6 @@
 name: Protocol check
 
 on:
-  schedule:
-    - cron: "17 15 * * *" # daily, 15:17 UTC
   workflow_dispatch:
 
 permissions:
